@@ -1,13 +1,8 @@
-// view-film.js (v5.1 — Pro High-End Cache-First + Zero login-checker, no Share/Copy)
-// Upgrades vs v5:
-//  - Share (WhatsApp) and Copy Link buttons fully removed.
-//  - All other v5 behavior preserved:
-//      * login-checker REMOVED (auth is local-only).
-//      * Film data cached 3min in sessionStorage (per film id).
-//      * Translator profile cached 10min (per translator name).
-//      * Zero-block init + SWR revalidation.
-//      * Global 401 handler on all APIs (view, translator, follow, pay).
-//      * dedupeFetch, visibility refresh, window.ViewFilmRefresh().
+// view-film.js (v5.2 — Pro High-End Cache-First + Subscription Access Bypass)
+// Upgrades vs v5.1:
+//  - Added `user_id` to the get_movie API payload to check subscription.
+//  - `populateFilmData()` now detects `has_access` and updates the Watch button UI.
+//  - `handleWatch()` now bypasses the payment API if the user has an active subscription.
 
 (function() {
     'use strict';
@@ -50,8 +45,6 @@
     var followBtn = document.getElementById('followBtn');
     var episodesSection = document.getElementById('episodesSection');
     var episodesList = document.getElementById('episodesList');
-
-    // NOTE: shareWhatsAppBtn & copyLinkBtn removed in v5.1.
 
     var filmData = null;
     var translatorData = null;
@@ -228,16 +221,22 @@
     }
 
     // ════════════════════════════════════════════════════════════
-    // 🎯 LOAD FILM (CACHE-FIRST + SWR)
+    // 🎯 LOAD FILM (CACHE-FIRST + SWR) - 🔥 UPDATED
     // ════════════════════════════════════════════════════════════
     function fetchFilmFromServer() {
+        // 🔥 Pezani user_id kuchokera ku LocalStorage kuti Backend izindikire subscription
+        var userJson = safeGet(localStorage, USER_KEY);
+        var userObj = userJson ? JSON.parse(userJson) : null;
+        var userId = userObj ? userObj.user_id : null;
+
         return dedupeFetch(VIEW_API, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'Authorization': 'Bearer ' + getToken()
             },
-            body: JSON.stringify({ movie_id: filmId })
+            // 🔥 ONJEZANI user_id PANO
+            body: JSON.stringify({ movie_id: filmId, user_id: userId })
         })
         .then(function(r) {
             if (r.status === 401 || r.status === 403) return null; // handled by dedupeFetch
@@ -319,7 +318,7 @@
     }
 
     // ════════════════════════════════════════════════════════════
-    // 🎯 POPULATE FILM DATA (with improved poster fallback)
+    // 🎯 POPULATE FILM DATA (with improved poster fallback) - 🔥 UPDATED
     // ════════════════════════════════════════════════════════════
     function populateFilmData(movie) {
         var posterEl = document.getElementById('filmPoster');
@@ -357,7 +356,16 @@
 
         var price = Number(movie.price || 0);
         var btnText = document.getElementById('watchBtnText');
-        if (btnText) btnText.textContent = 'WATCH NOW MK ' + price.toLocaleString();
+        
+        // 🔥 YANG'ANANI NGATI ALI NDI ACCESS
+        if (btnText) {
+            if (movie.has_access) {
+                btnText.textContent = 'WATCH NOW (SUBSCRIBER)';
+                if (watchBtn) watchBtn.classList.add('subscriber-access'); // Maonekedwe apadera ngati pali CSS
+            } else {
+                btnText.textContent = 'WATCH NOW MK ' + price.toLocaleString();
+            }
+        }
     }
 
     function renderEpisodes() {
@@ -557,13 +565,19 @@
     }
 
     // ════════════════════════════════════════════════════════════
-    // 🎯 WATCH (PAYMENT)
+    // 🎯 WATCH (PAYMENT) - 🔥 UPDATED
     // ════════════════════════════════════════════════════════════
     function handleWatch() {
         if (!filmData) return;
         var token = getToken();
         if (!token) {
             window.location.href = LOGIN_REDIRECT;
+            return;
+        }
+
+        // 🔥 NGATI ALI NDI SUBSCRIPTION, PITA MOFUNIKA POPANDA KULIPIRA
+        if (filmData.has_access) {
+            window.location.href = 'watch.html?id=' + (currentMovieId || filmData.id);
             return;
         }
 
